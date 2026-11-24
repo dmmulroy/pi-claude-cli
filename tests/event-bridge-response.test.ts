@@ -343,6 +343,10 @@ describe("checking the stream against the CLI's record", () => {
     [String.raw`/\uFFFC/g`, "/\uFFFC/g"],
     [String.raw`/[￼\u200c]/g`, "/[\uFFFC\u200c]/g"],
     [String.raw`echo '\u0041'`, "echo 'A'"],
+    [
+      String.raw`\u001f\u0020\u007f\u009F\u00a0\u2028\u0000`,
+      "\\u001f \\u007f\\u009F\u00a0\u2028\\u0000",
+    ],
     [String.raw`\uD83D\uDE00`, "😀"],
   ])(
     "accepts the CLI's Unicode escape decoding without changing streamed code: %s",
@@ -363,6 +367,7 @@ describe("checking the stream against the CLI's record", () => {
     [String.raw`\\u0041`, "A"],
     [String.raw`\u005cu0041`, "A"],
     [String.raw`\n`, "\n"],
+    [String.raw`\u0000`, "\0"],
     [String.raw`\x41`, "A"],
     [String.raw`\u0041`, "B"],
     ["A", String.raw`\u0041`],
