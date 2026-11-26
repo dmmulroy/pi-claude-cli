@@ -161,6 +161,14 @@ export const launchEnvironment = (
   // conversation: pi owns the context, and the CLI's own budget is not pi's.
   // `off` is the value the CLI reads (checked in claude 2.1.299).
   CLAUDE_CODE_TOTAL_TOKENS_REMINDER: "off",
+  // No "The user hasn't heard from you in a while" nudge after a quiet
+  // stretch of tool calls. For models that take mid-conversation system
+  // messages the CLI adds it to its own history as a `role: "system"`
+  // message that pi never sees, so a fresh process importing pi's history
+  // lacks it, its request differs from the first one on, and the prompt
+  // cache is missed from there (checked in claude 2.1.332; `0` turns its
+  // tri-state switch off).
+  CLAUDE_CODE_SILENT_TURN_REMINDER: "0",
   MCP_TOOL_TIMEOUT: mcpToolTimeoutMillis,
   // `undefined` removes the variable from the inherited environment.
   ...Object.fromEntries(SUBSCRIPTION_OVERRIDE_ENV_VARS.map((name) => [name, undefined])),

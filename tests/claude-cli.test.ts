@@ -60,6 +60,13 @@ describe("the CLI's child-only environment", () => {
     expect(env.CLAUDE_CODE_EXTRA_BODY).toBeUndefined();
   });
 
+  it("turns off the silent-turn reminder, which a history import cannot replay", () => {
+    // The reminder is a mid-conversation system message only the warm CLI
+    // holds; a fresh process importing pi's history lacks it, so its request
+    // differs from that message on and the prompt cache is missed.
+    expect(env.CLAUDE_CODE_SILENT_TURN_REMINDER).toBe("0");
+  });
+
   it("passes the MCP tool timeout through and keeps the isolation switches", () => {
     expect(env.MCP_TOOL_TIMEOUT).toBe("3600000");
     expect(env.CLAUDE_CODE_DISABLE_CLAUDE_MDS).toBe("1");
