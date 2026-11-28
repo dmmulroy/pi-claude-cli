@@ -7,8 +7,9 @@
  * facts so it can be tested without a process.
  */
 
-import type { Message } from "@earendil-works/pi-ai";
+import type { Message, ToolResultMessage } from "@earendil-works/pi-ai";
 import { Option } from "effect";
+import { cliTakesToolResultWhole } from "./cli-tool-result.ts";
 
 /**
  * Everything a process was launched with that a later call cannot change in
@@ -43,6 +44,11 @@ export type SpawnReason =
   | "delta"
   /** A handoff is open and the call does not answer exactly its tool calls. */
   | "handoffMismatch"
+  /**
+   * A result the CLI would shorten or swap for a file if the held call took
+   * it (`cliTakesToolResultWhole`); an import delivers it whole.
+   */
+  | "toolResultSize"
   /** The process refused the thinking change. */
   | "thinking"
   /** The process did not list its tools again after a tool change. */
@@ -133,13 +139,17 @@ export const decideEpisodeMode = (
   if (!historyMatches) return spawn("history");
 
   const delta = deltaMessages(request.messages);
-  const toolResults = delta.filter((message) => message.role === "toolResult");
+  const toolResults = delta.filter(
+    (message): message is ToolResultMessage => message.role === "toolResult",
+  );
   if (turnActive) {
     // Blocked in a tool call: only pi's results for exactly those calls can
-    // continue the turn in-process.
-    return toolResults.length === delta.length && awaitsToolResults
+    // continue the turn in-process, and only if the CLI hands them to the
+    // model as they are.
+    if (toolResults.length !== delta.length || !awaitsToolResults) return spawn("handoffMismatch");
+    return toolResults.every(cliTakesToolResultWhole)
       ? { mode: "handoff" }
-      : spawn("handoffMismatch");
+      : spawn("toolResultSize");
   }
   const userMessages = delta.filter((message) => message.role === "user");
   return toolResults.length === 0 && userMessages.length > 0 ? { mode: "turn" } : spawn("delta");

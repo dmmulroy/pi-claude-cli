@@ -17,6 +17,8 @@
  *   import, message 0:      [env, model + "\n", prompt]
  *   import, last message:   [..., X + "\n", context + "\n", date]   (a tool result)
  *                           [context, date + "\n", text, ...]        (user text)
+ *                           "X\n\n" + context + "\n\n" + date        (a tool result whose
+ *                                                                content is a string, 2.1.332)
  *
  * Anything it does not recognize exactly is sent as it came.
  *
@@ -81,6 +83,58 @@ const findContext = (messages: Json[]): Found | undefined => {
   return undefined;
 };
 
+/** What joins the reminders to a tool result whose content is a string. */
+const STRING_RESULT_JOIN = "\n\n";
+const REMINDER_SUFFIX = "</system-reminder>";
+
+/** The reminders Claude Code appended to a tool result whose content is a string. */
+interface FoundInString {
+  /** The tool result block, whose `content` gets back its own text. */
+  readonly result: Block;
+  /** The tool result's text without the reminders. */
+  readonly restored: string;
+  /** The context reminder, without a trailing newline. */
+  readonly context: string;
+  /** The date reminder after it, in the plain layout only. */
+  readonly date: string | undefined;
+}
+
+/**
+ * The reminders appended to a tool result of `message` whose content is a
+ * string, as an error's is (`cliToolResult` in `src/cli-tool-result.ts`).
+ * Claude Code 2.1.332 joins them to its text with a blank line:
+ *
+ *   plain layout:   "X\n\n" + context + "\n\n" + date
+ *   system layout:  "X\n\n" + context              (the date follows as a system message)
+ *
+ * @returns Where they are; none when no tool result of the message holds
+ *   them; `unrecognized` when what follows the context is not one date.
+ */
+const contextInStringResult = (
+  message: Json | undefined,
+): FoundInString | "unrecognized" | undefined => {
+  if (!isObject(message) || message["role"] !== "user") return undefined;
+  const content = message["content"];
+  if (!Array.isArray(content)) return undefined;
+  for (const result of content) {
+    if (!isObject(result) || result["type"] !== "tool_result") continue;
+    const text = result["content"];
+    if (typeof text !== "string") continue;
+    const start = text.lastIndexOf(`${STRING_RESULT_JOIN}${CONTEXT_PREFIX}`);
+    if (start < 0) continue;
+    const tail = text.slice(start + STRING_RESULT_JOIN.length);
+    const dateAt = tail.indexOf(`${STRING_RESULT_JOIN}${DATE_PREFIX}`);
+    const context = dateAt < 0 ? tail : tail.slice(0, dateAt);
+    const date = dateAt < 0 ? undefined : tail.slice(dateAt + STRING_RESULT_JOIN.length);
+    const oneReminder = (reminder: string) =>
+      reminder.endsWith(REMINDER_SUFFIX) &&
+      !reminder.includes(`${REMINDER_SUFFIX}${STRING_RESULT_JOIN}`);
+    if (!oneReminder(context) || (date !== undefined && !oneReminder(date))) return "unrecognized";
+    return { result, restored: text.slice(0, start), context, date };
+  }
+  return undefined;
+};
+
 const SYSTEM_DATE_PREFIX = "Today's date is ";
 
 /** The text of a message's content, whether a string or one text block. */
@@ -101,10 +155,13 @@ const soleText = (message: Json | undefined): string | undefined => {
  *                ... user [context, text]  system "Today's date is D."
  *                ... user [tool_result [X + "\n", context]]  system "Today's date is D."
  *                ... user [tool_result, ..., text, context]  system "Today's date is D."
+ *                ... user [tool_result "X\n\n" + context]  system "Today's date is D."
  *
  * The last form is Claude Code 2.1.312's for tool results followed by a user
  * message (pi's steering messages, or a prompt after an abort), which the
- * API merges into one: the context is appended after the user's text.
+ * API merges into one: the context is appended after the user's text. The
+ * string form is 2.1.332's for a tool result whose content is a string, as
+ * an error's is.
  *
  * @returns The rewritten request, `unchanged` with nothing to move, or
  *   undefined for a layout it does not know.
@@ -139,6 +196,17 @@ const systemLayoutSessionContext = (
     ) {
       at = index;
       take = () => content.pop() as Block;
+      break;
+    }
+    const inString = contextInStringResult(message);
+    if (inString === "unrecognized" || (inString !== undefined && inString.date !== undefined))
+      return undefined;
+    if (inString !== undefined) {
+      at = index;
+      take = () => {
+        inString.result["content"] = inString.restored;
+        return { type: "text", text: inString.context };
+      };
       break;
     }
     const result = content.find(
@@ -233,7 +301,14 @@ export const canonicalSessionContext = (
   if (isObject(messages[1]) && messages[1]["role"] === "system")
     return systemLayoutSessionContext(request, messages, head) ?? unrecognized;
   const found = findContext(messages);
-  if (found === undefined) return unchanged;
+  if (found === undefined) {
+    const inString = messages
+      .slice(1)
+      .map(contextInStringResult)
+      .find((candidate) => candidate !== undefined);
+    if (inString === undefined) return unchanged;
+    return stringSessionContext(request, head, inString) ?? unrecognized;
+  }
 
   // The context and the date after it: either the last blocks of their
   // array, after a text block the CLI joined them to with a newline, or the
@@ -284,6 +359,38 @@ export const canonicalSessionContext = (
   }
   head[prompt - 1] = { ...lastReminder, text: lastReminderRestored };
   head.splice(prompt, 0, ...moved);
+  return { body: JSON.stringify(request), outcome: "moved" };
+};
+
+/**
+ * The same move when the CLI appended the context and the date to a tool
+ * result whose content is a string (the plain layout, `contextInStringResult`).
+ *
+ * @returns The rewritten request, or undefined for a layout it does not know.
+ */
+const stringSessionContext = (
+  request: Block,
+  head: Json[],
+  found: FoundInString | "unrecognized",
+): { readonly body: string; readonly outcome: RewriteOutcome } | undefined => {
+  if (found === "unrecognized" || found.date === undefined) return undefined;
+  const prompt = head.findIndex((block) => !isReminder(block));
+  if (prompt < 1) return undefined;
+  const lastReminder = head[prompt - 1];
+  const lastReminderText = textOf(lastReminder);
+  const lastReminderRestored =
+    lastReminderText === undefined ? undefined : withoutOneNewline(lastReminderText);
+  if (!isObject(lastReminder) || lastReminderRestored === undefined) return undefined;
+
+  // The tool result keeps its own breakpoint: a string cannot carry one.
+  found.result["content"] = found.restored;
+  head[prompt - 1] = { ...lastReminder, text: lastReminderRestored };
+  head.splice(
+    prompt,
+    0,
+    { type: "text", text: found.context },
+    { type: "text", text: `${found.date}\n` },
+  );
   return { body: JSON.stringify(request), outcome: "moved" };
 };
 

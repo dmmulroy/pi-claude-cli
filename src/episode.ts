@@ -47,7 +47,8 @@ import {
   UsageCreditsChargeError,
 } from "./errors.ts";
 import type { EventBridge } from "./event-bridge.ts";
-import { mcpToolDefinitions, mcpToolResultFromPi } from "./mcp-inband.ts";
+import { mcpToolResultFromPi } from "./cli-tool-result.ts";
+import { mcpToolDefinitions } from "./mcp-inband.ts";
 import {
   historyHash,
   piContext,
@@ -117,7 +118,7 @@ type TurnEnd =
   | { readonly _tag: "TurnEnded"; readonly interrupted: boolean };
 
 const retireCauseForSpawn = (reason: SpawnReason): RetireCause => {
-  if (reason === "thinking" || reason === "tools") return reason;
+  if (reason === "thinking" || reason === "tools" || reason === "toolResultSize") return reason;
   return reason.startsWith("signature.") ? "signature" : "history";
 };
 

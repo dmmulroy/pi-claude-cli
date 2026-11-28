@@ -8,8 +8,6 @@ import type {
 import { Type } from "typebox";
 import { describe, expect, it } from "vite-plus/test";
 import {
-  CLI_EMPTY_TOOL_ERROR_TEXT,
-  cliToolResult,
   historyHash,
   piContext,
   piSystemPrompt,
@@ -217,73 +215,6 @@ describe("replayPiMessages", () => {
       { type: "text", text: "ENOENT" },
     ]);
     expect(JSON.stringify(blocks)).not.toContain("never replayed");
-  });
-});
-
-// What the CLI sends the model for a held call answered by
-// `mcpToolResultFromPi`, as seen on the wire (claude 2.1.332). A history
-// import must send the same, or the prompt cache is missed from that result on.
-describe("cliToolResult", () => {
-  const image = { type: "image" as const, data: "QUJD", mimeType: "image/png" };
-
-  it("sends an error as one string, its texts joined by a newline", () => {
-    const result = cliToolResult(
-      "toolu_01a",
-      toolResult("", {
-        isError: true,
-        content: [
-          { type: "text", text: "first block" },
-          { type: "text", text: "" },
-          { type: "text", text: "second block" },
-        ],
-      }),
-    );
-    expect(result).toEqual({
-      type: "tool_result",
-      content: "first block\nsecond block",
-      is_error: true,
-      tool_use_id: "toolu_01a",
-    });
-    // The CLI's own key order, which differs from a successful result's.
-    expect(Object.keys(result)).toEqual(["type", "content", "is_error", "tool_use_id"]);
-  });
-
-  it("leaves an error's images out, as the CLI does", () => {
-    expect(
-      cliToolResult(
-        "toolu_01a",
-        toolResult("", { isError: true, content: [{ type: "text", text: "see image" }, image] }),
-      ).content,
-    ).toBe("see image");
-  });
-
-  it("sends an error with no text as the CLI's failure text", () => {
-    for (const content of [[], [{ type: "text" as const, text: "" }], [image]])
-      expect(cliToolResult("toolu_01a", toolResult("", { isError: true, content })).content).toBe(
-        CLI_EMPTY_TOOL_ERROR_TEXT,
-      );
-  });
-
-  it("sends an empty result as the CLI's no-output text, with the tool's Claude name", () => {
-    expect(
-      cliToolResult("toolu_01a", toolResult("", { toolName: "deploy.prod", content: [] })).content,
-    ).toMatch(/^\(mcp__custom-tools__deploy_prod_[0-9a-f]{8} completed with no output\)$/);
-  });
-
-  it("keeps any other result's blocks, in the CLI's key order", () => {
-    const result = cliToolResult(
-      "toolu_01a",
-      toolResult("", { content: [{ type: "text", text: "a" }, image, { type: "text", text: "" }] }),
-    );
-    expect(result).toEqual({
-      tool_use_id: "toolu_01a",
-      type: "tool_result",
-      content: [
-        { type: "text", text: "a" },
-        { type: "image", source: { type: "base64", media_type: "image/png", data: "QUJD" } },
-      ],
-    });
-    expect(Object.keys(result)).toEqual(["tool_use_id", "type", "content"]);
   });
 });
 

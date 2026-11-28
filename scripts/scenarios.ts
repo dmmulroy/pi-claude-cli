@@ -166,6 +166,16 @@ const SCENARIOS: ReadonlyArray<Scenario> = [
     ],
   ),
   scenario(
+    "tool-result-too-large",
+    "a tool result the CLI would swap for a file retires the blocked process; an import delivers it whole",
+    [
+      [...episode("mode=spawn", "spawnReason=toolResultSize", "import=structured"), ...count(1)],
+      [...episode("mode=handoff"), "--max-count", "0"],
+      [...span("ClaudeProcess.retire", "cause=toolResultSize"), ...count(1)],
+      [...span("ClaudeCli.spawn"), ...count(2)],
+    ],
+  ),
+  scenario(
     "tool-name-alias",
     "a pi tool name the CLI would rewrite reaches the model as an alias and pi under its own name",
     [

@@ -84,6 +84,11 @@ export type RetireCause =
   | "tools"
   /** It did not take a structured history import. */
   | "import"
+  /**
+   * It was blocked on a tool call whose result the CLI would shorten; a
+   * fresh process gets the result whole through an import.
+   */
+  | "toolResultSize"
   /** The episode it was serving failed. */
   | "failure"
   /** It stopped writing to stdout; killed without a grace period. */

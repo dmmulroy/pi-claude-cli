@@ -90,6 +90,57 @@ describe("canonicalSessionContext", () => {
     expect(messages[2].content).toEqual([text("again", { cache_control: BREAKPOINT })]);
   });
 
+  // Claude Code 2.1.332, for a tool result whose content is a string (an
+  // error's): the reminders are joined to its text with blank lines.
+  it("moves the context and the date out of a tool result whose content is a string", () => {
+    const { outcome, messages } = rewrite([
+      { role: "user", content: [text(ENV), text(`${MODEL}\n`), text(PROMPT)] },
+      toolUse,
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            content: `failed\n\n${CONTEXT}\n\n${DATE}`,
+            is_error: true,
+            tool_use_id: "toolu_1",
+            cache_control: BREAKPOINT,
+          },
+        ],
+      },
+    ]);
+    expect(outcome).toBe("moved");
+    expect(messages[0].content).toEqual(firstTurnHead);
+    expect(messages[2].content).toEqual([
+      {
+        type: "tool_result",
+        content: "failed",
+        is_error: true,
+        tool_use_id: "toolu_1",
+        cache_control: BREAKPOINT,
+      },
+    ]);
+  });
+
+  it("sends a string tool result with anything but the two reminders after it as it came", () => {
+    for (const tail of [`${CONTEXT}`, `${CONTEXT}\n\n${DATE}\n\nmore`, `${CONTEXT} trailing`]) {
+      const body = JSON.stringify({
+        model: "m",
+        messages: [
+          { role: "user", content: [text(ENV), text(`${MODEL}\n`), text(PROMPT)] },
+          toolUse,
+          {
+            role: "user",
+            content: [
+              { type: "tool_result", content: `failed\n\n${tail}`, tool_use_id: "toolu_1" },
+            ],
+          },
+        ],
+      });
+      expect(canonicalSessionContext(body)).toEqual({ body, outcome: "unrecognized" });
+    }
+  });
+
   it("is idempotent", () => {
     const once = canonicalSessionContext(
       JSON.stringify({
@@ -221,6 +272,61 @@ describe("canonicalSessionContext, system-message layout", () => {
       { role: "assistant", content: [text("ok")] },
       { role: "user", content: [text("next")] },
     ]);
+  });
+
+  it("moves them back from a tool result whose content is a string", () => {
+    const { outcome, messages } = rewrite([
+      { role: "user", content: [text(PROMPT)] },
+      { role: "system", content: ENVIRONMENT },
+      assistantTurn,
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            content: `failed\n\n${CONTEXT}`,
+            is_error: true,
+            tool_use_id: "toolu_1",
+          },
+        ],
+      },
+      { role: "system", content: [text(DATE_TEXT, { cache_control: BREAKPOINT })] },
+    ]);
+    expect(outcome).toBe("moved");
+    expect(messages.slice(0, 2)).toEqual(firstTurn);
+    expect(messages.slice(2)).toEqual([
+      assistantTurn,
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            content: "failed",
+            is_error: true,
+            tool_use_id: "toolu_1",
+            cache_control: BREAKPOINT,
+          },
+        ],
+      },
+    ]);
+    expect(rewrite(messages).outcome).toBe("unchanged");
+  });
+
+  it("refuses a string tool result that holds the date as well", () => {
+    expect(
+      rewrite([
+        { role: "user", content: [text(PROMPT)] },
+        { role: "system", content: ENVIRONMENT },
+        assistantTurn,
+        {
+          role: "user",
+          content: [
+            { type: "tool_result", content: `failed\n\n${CONTEXT}\n\n${DATE}`, tool_use_id: "t" },
+          ],
+        },
+        { role: "system", content: DATE_TEXT },
+      ]).outcome,
+    ).toBe("unrecognized");
   });
 
   it("leaves a first turn alone and refuses a context without its date", () => {

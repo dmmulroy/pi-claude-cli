@@ -37,6 +37,7 @@ import {
   TRACE_DIRECTORY_MODE,
   traceRunDirectory,
 } from "../src/trace-location.ts";
+import { traceCacheReport, type CacheBreak } from "./trace/trace-cache.ts";
 import {
   foldTraceRecords,
   parseTraceRecords,
@@ -381,6 +382,59 @@ const openCommand = Command.make(
   }),
 ).pipe(Command.withDescription("Spans that started and never ended; exits 1 when there are any"));
 
+// ---- cache ------------------------------------------------------------------
+
+/** `u:1ec774e8,a:62d305b5` around the first message that differs. */
+const messagesAround = (messages: ReadonlyArray<string>, index: number): string =>
+  messages.slice(Math.max(0, index - 1), index + 2).join(",") || "-";
+
+const cacheBreakRow = (miss: CacheBreak): ReadonlyArray<string> => [
+  new Date(miss.request.atMs).toISOString().slice(0, 19),
+  miss.kind,
+  formatTraceMillis(miss.gapMs),
+  `${miss.request.cacheRead}/${miss.expected}`,
+  `${miss.firstDifference} of ${miss.previous.messages.length}→${miss.request.messages.length}`,
+  `${messagesAround(miss.previous.messages, miss.firstDifference)} → ${messagesAround(miss.request.messages, miss.firstDifference)}`,
+  miss.changes.join(",") || "-",
+  `${miss.previous.rewrite || "-"}→${miss.request.rewrite || "-"}`,
+];
+
+const cacheCommand = Command.make(
+  "cache",
+  {
+    ...sourceFlags,
+    expired: Flag.Boolean("expired").pipe(
+      Flag.withDescription("Also list misses after the cache's one-hour lifetime"),
+      Flag.withDefault(false),
+    ),
+  },
+  Effect.fn("TraceCli.cache")(function* (input) {
+    const { model } = yield* loadTrace(input);
+    const report = traceCacheReport(model);
+    const total = report.input + report.cacheRead + report.cacheWrite;
+    const share = (part: number) => (total === 0 ? "0%" : `${((100 * part) / total).toFixed(1)}%`);
+    const live = report.breaks.filter((miss) => !miss.expired);
+    yield* Console.log(
+      `${report.requests} requests: ${share(report.cacheRead)} of input read from cache, ` +
+        `${share(report.cacheWrite)} written; ${live.length} misses ` +
+        `(${live.filter((miss) => miss.kind === "within").length} within a process), ` +
+        `${report.breaks.length - live.length} after the cache expired`,
+    );
+    const listed = input.expired ? report.breaks : live;
+    if (listed.length === 0) return;
+    yield* Console.log(
+      renderTraceTable([
+        ["at", "kind", "gap", "read/expected", "first diff", "messages", "changed", "rewrite"],
+        ...listed.map(cacheBreakRow),
+      ]),
+    );
+  }),
+).pipe(
+  Command.withDescription(
+    "Prompt cache use, and each request that read much less than the one before it left cached, with the first message that differed",
+  ),
+);
+
 const statsCommand = Command.make(
   "stats",
   sourceFlags,
@@ -724,6 +778,7 @@ const traceCommand = Command.make("trace").pipe(
     openCommand,
     tailCommand,
     statsCommand,
+    cacheCommand,
     assertCommand,
   ]),
 );

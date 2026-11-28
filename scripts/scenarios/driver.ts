@@ -35,6 +35,7 @@ import {
   Schema,
 } from "effect";
 import { Type } from "typebox";
+import { MCP_MAX_RESULT_SIZE_CHARS } from "../../src/cli-tool-result.ts";
 import type { EpisodeOptions } from "../../src/episode.ts";
 import { nodeFileSystemLayer } from "../../src/node-platform.ts";
 import { RATE_LIMIT_DIAGNOSTIC } from "../../src/event-bridge.ts";
@@ -266,6 +267,15 @@ const StdinFrame = Schema.Struct({
       signature: Schema.optional(Schema.String),
       thinking: Schema.optional(Schema.String),
       text: Schema.optional(Schema.String),
+      /** A `tool_result`'s: a string, or text and image blocks. */
+      content: Schema.optional(
+        Schema.Union([
+          Schema.String,
+          Schema.Array(
+            Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.String) }),
+          ),
+        ]),
+      ),
     }),
   ),
 });
@@ -373,6 +383,33 @@ const scenarios: Record<
       yield* expect(
         answer.stopReason !== "error" && answer.stopReason !== "aborted",
         `expected an answer, got ${answer.stopReason}: ${answer.errorMessage ?? ""}`,
+      );
+    }),
+
+  "tool-result-too-large": (session) =>
+    Effect.gen(function* () {
+      yield* expectToolCalls(yield* session.say("please tool:read"), ["read"]);
+      // One character more than the CLI hands a held call's result over
+      // whole: it would send the model a preview and a file path instead.
+      const whole = `${"x".repeat(MCP_MAX_RESULT_SIZE_CHARS)}END`;
+      yield* session.answerToolCalls(whole);
+      const answer = yield* session.call();
+      yield* expect(
+        answer.stopReason !== "error" && answer.stopReason !== "aborted",
+        `expected an answer, got ${answer.stopReason}: ${answer.errorMessage ?? ""}`,
+      );
+      // The fresh process got the result in its import, all of it.
+      const imported = (yield* stdinFrames)
+        .flatMap((frame) => frame.content)
+        .find((block) => block.type === "tool_result");
+      const content = imported?.content;
+      const delivered =
+        typeof content === "string"
+          ? content
+          : (content ?? []).map((block) => block.text ?? "").join("");
+      yield* expect(
+        delivered === whole,
+        `expected the import to carry the whole result (${whole.length} characters), got ${delivered.length}`,
       );
     }),
 

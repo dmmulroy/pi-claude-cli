@@ -33,6 +33,7 @@ vp run trace -- run -- <command>             # run with a fresh trace file, prin
 vp run trace -- tree --run                   # the last `run` again
 vp run trace -- assert --run --name episode --attr mode=turn --count 1
 vp run trace -- open --run                   # spans that never ended: a leak
+vp run trace -- cache                        # prompt cache misses, with the first message that differed
 node scripts/scenarios.ts --keep warm-turn    # one scenario; keeps its trace file
 ```
 
@@ -47,6 +48,7 @@ node scripts/scenarios.ts --keep warm-turn    # one scenario; keeps its trace fi
 - `src/claude-process-pool.ts`: launches processes and parks one per pi session. Its scope is the parent of every process scope.
 - `src/claude-process.ts`: one CLI process and everything it owns, in one scope. The stdout reader answers permission and MCP requests whether or not an episode is attached. `retire` closes the scope.
 - `src/claude-cli.ts`: launch flags and environment, over Effect's Node `ChildProcessSpawner`. Replaces Claude Code's prompt, disables native tools and session persistence, preserves explicit host guards and OAuth. Never use `--bare`.
+- `src/cli-tool-result.ts`: pi's tool results on the CLI's wire. How the CLI renders a held call's answer (`mcpToolResultFromPi`), the same block for an import (`cliToolResult`), and whether the CLI would hand a result over whole (`cliTakesToolResultWhole`); a result it would shorten is never handed to a held call, and the episode imports it into a fresh process instead (`spawnReason=toolResultSize`). Pure.
 - `src/mcp-inband.ts`: the in-band (`"type": "sdk"`) MCP server that advertises pi's tools on the CLI's own control channel. No socket, no helper process, no secret. A `tools/call` is held open until pi's next call delivers the result, matched on the actual tool-use id and name. A changed tool list is announced with `notifications/tools/list_changed` and confirmed by the CLI's next `tools/list`.
 - `src/cli-protocol.ts`: lenient `Schema` decoding of the CLI's NDJSON; builders for stdin lines.
 - `src/event-bridge.ts`: convert CLI stream events to pi messages. Content indexes restart each model cycle, so blocks are tracked by `(cycle, index)`.
@@ -63,7 +65,7 @@ node scripts/scenarios.ts --keep warm-turn    # one scenario; keeps its trace fi
 - `src/provider-config.ts`, `src/runtime-directory.ts`, `src/usage.ts`, `src/errors.ts`, `src/cli-requirements.ts`: configuration, the private temp directory, billing arithmetic, tagged errors, minimum CLI version.
 - `src/turn-relay.ts`: the loopback relay between a CLI process and `api.anthropic.com` (`PI_CLAUDE_CLI_RELAY=shadow|rewrite`), in the process scope; records each request as a content-free `TurnRelay.request` span. It forwards the CLI's own authorization header and never records it.
 - `src/relay-rewrite.ts`: pure request rewrites: Claude Code's session context back to message 0 (both 2.1.299 layouts), and pi's later system messages placed where they occurred. Fail closed: anything unrecognized is sent as it came.
-- `src/tracing.ts`, `src/trace-location.ts`, `scripts/trace.ts`: the span sink and the trace CLI.
+- `src/tracing.ts`, `src/trace-location.ts`, `scripts/trace.ts`: the span sink and the trace CLI; `scripts/trace/trace-cache.ts` is `trace cache`, which chains each pi session's relayed requests across its processes and reports every request that read much less from the prompt cache than the one before left there.
 
 ## Invariants
 

@@ -10,11 +10,8 @@ import {
   type Tool,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import type {
-  CliAssistantContentBlock,
-  CliTextOrImageBlock,
-  CliUserContentBlock,
-} from "./cli-protocol.ts";
+import type { CliAssistantContentBlock, CliUserContentBlock } from "./cli-protocol.ts";
+import { cliToolResult, textAndImageBlocks } from "./cli-tool-result.ts";
 import { replayableSignedThinking } from "./signed-thinking.ts";
 import { claudeToolName } from "./tool-mapping.ts";
 import { createToolCallIdMap, toolCallIdsOf } from "./tool-call-id.ts";
@@ -180,72 +177,8 @@ export type CliReplayFrame =
 /** The result of a tool call pi's history holds no result for. */
 const MISSING_TOOL_RESULT_TEXT = "No result provided";
 
-/** What the CLI sends for an error result with no text (claude 2.1.332). */
-export const CLI_EMPTY_TOOL_ERROR_TEXT = "Command failed with no output";
-
-/** What the CLI sends for a result with no content (claude 2.1.332). */
-export const cliEmptyToolResultText = (claudeName: string): string =>
-  `(${claudeName} completed with no output)`;
-
-/**
- * A tool result as the CLI sends it to the model when it answers a held
- * `tools/call` with `mcpToolResultFromPi`, so an import of pi's history
- * sends the bytes the warm process sent and reads them from the prompt
- * cache. Checked on the wire against claude 2.1.332:
- *
- * - an error is one string, its text blocks joined by a newline, images
- *   left out, keys in the order `type, content, is_error, tool_use_id`;
- *   with no text, `CLI_EMPTY_TOOL_ERROR_TEXT`;
- * - a result with no content is `cliEmptyToolResultText` as a string;
- * - any other result is its blocks, unchanged.
- */
-export function cliToolResult(
-  toolUseId: string,
-  message: Extract<Message, { role: "toolResult" }>,
-): Extract<CliUserContentBlock, { type: "tool_result" }> {
-  const content = textAndImageBlocks(message.content);
-  if (message.isError) {
-    const text = content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
-    return {
-      type: "tool_result",
-      content: text.length > 0 ? text : CLI_EMPTY_TOOL_ERROR_TEXT,
-      is_error: true,
-      tool_use_id: toolUseId,
-    };
-  }
-  return {
-    tool_use_id: toolUseId,
-    type: "tool_result",
-    content:
-      content.length > 0 ? content : cliEmptyToolResultText(claudeToolName(message.toolName)),
-  };
-}
-
 const isArgumentRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** Text and images of a pi message; the API rejects an empty text block. */
-function textAndImageBlocks(
-  content: Extract<Message, { role: "user" | "toolResult" }>["content"],
-): CliTextOrImageBlock[] {
-  if (typeof content === "string")
-    return content.length > 0 ? [{ type: "text", text: content }] : [];
-  const blocks: CliTextOrImageBlock[] = [];
-  for (const block of content) {
-    if (block.type === "text") {
-      if (block.text.length > 0) blocks.push({ type: "text", text: block.text });
-    } else
-      blocks.push({
-        type: "image",
-        source: {
-          type: "base64",
-          media_type: block.mimeType,
-          data: block.data,
-        },
-      });
-  }
-  return blocks;
-}
 
 /**
  * pi's history as the messages Claude itself would have recorded: assistant

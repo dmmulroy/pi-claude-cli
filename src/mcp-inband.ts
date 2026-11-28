@@ -9,7 +9,7 @@
  * open until pi has run the tool.
  */
 
-import type { ImageContent, TextContent, Tool, ToolResultMessage } from "@earendil-works/pi-ai";
+import type { Tool } from "@earendil-works/pi-ai";
 import { Option } from "effect";
 import {
   decodeMcpCancelledRequestId,
@@ -19,6 +19,7 @@ import {
   type McpResponse,
   type McpToolCall,
 } from "./cli-protocol.ts";
+import { MCP_MAX_RESULT_SIZE_CHARS } from "./cli-tool-result.ts";
 import { mcpToolName } from "./tool-mapping.ts";
 
 /** Name of the in-band server; the CLI prefixes tool names with it. */
@@ -36,17 +37,6 @@ export const MCP_TOOLS_CHANGED_METHOD = "notifications/tools/list_changed";
 
 const MCP_PROTOCOL_VERSION = "2024-11-05";
 const JSON_RPC_METHOD_NOT_FOUND = -32601;
-
-/**
- * The most of one result the CLI hands the model as it is, in characters,
- * and the most a tool's `_meta` may ask for (claude 2.1.332). Above it the
- * CLI writes the result to `~/.claude/projects/...` and sends the model a
- * 2 KB preview and the file's path instead, which the model has no tool to
- * read, and which a history import, sending the whole result, cannot
- * reproduce. Without it the limit is 50,000 characters, which pi's own
- * `read` and `bash` reach (they stop at 50 KB).
- */
-export const MCP_MAX_RESULT_SIZE_CHARS = 500_000;
 
 /** One of pi's tools as MCP `tools/list` returns it. */
 export interface McpToolDefinition {
@@ -89,27 +79,6 @@ export const mcpToolErrorResult = (message: string): McpToolResult => ({
   content: [{ type: "text", text: message }],
   isError: true,
 });
-
-const mcpContentBlock = (block: TextContent | ImageContent): McpToolResult["content"][number] =>
-  block.type === "text"
-    ? { type: "text", text: block.text }
-    : { type: "image", data: block.data, mimeType: block.mimeType };
-
-/**
- * pi's complete tool result, errors and images included, as an MCP result.
- * Empty text blocks are left out, as a history import leaves them out
- * (`cliToolResult` in `pi-context`); with nothing left, one empty text block
- * makes the CLI send its "no output" text.
- */
-export const mcpToolResultFromPi = (message: ToolResultMessage): McpToolResult => {
-  const content = message.content
-    .filter((block) => block.type !== "text" || block.text.length > 0)
-    .map(mcpContentBlock);
-  return {
-    content: content.length > 0 ? content : [{ type: "text", text: "" }],
-    isError: message.isError,
-  };
-};
 
 /** What the server does with one message from the CLI's MCP client. */
 export type McpServerAction =

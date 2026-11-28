@@ -414,7 +414,7 @@ export type CliUserContentBlock =
        * The result of an earlier `tool_use`; only in a replayed history.
        * Content, key order, and `is_error` only when true, as the CLI
        * writes the result of a held call, so a replay sends the same bytes
-       * (`cliToolResult` in `pi-context`).
+       * (`cliToolResult` in `src/cli-tool-result.ts`).
        */
       readonly tool_use_id: string;
       readonly type: "tool_result";
