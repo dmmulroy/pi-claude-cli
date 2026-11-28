@@ -134,6 +134,9 @@ const launchArguments = (launch: ClaudeCliLaunch): ReadonlyArray<string> => [
   INBAND_MCP_CONFIG_JSON,
 ];
 
+/** No limit, in effect, on what the CLI hands the model of a pi tool result. */
+const MAX_MCP_OUTPUT_TOKENS = "999999999";
+
 /**
  * Child-only environment: what Claude Code must not do on its own. The names
  * are Claude Code's documented ones (code.claude.com/docs/en/env-vars) and
@@ -169,6 +172,15 @@ export const launchEnvironment = (
   // cache is missed from there (checked in claude 2.1.332; `0` turns its
   // tri-state switch off).
   CLAUDE_CODE_SILENT_TURN_REMINDER: "0",
+  // pi bounds its own tool output; the CLI must hand it to the model whole.
+  // Past its limit (25,000 tokens by default, images 1,600 each) the CLI
+  // replaces a result with "exceeds maximum allowed tokens. Output has been
+  // saved to ~/.claude/projects/...", a file the model has no tool to read,
+  // writes pi's output to disk, makes an extra count_tokens request, and
+  // sends a request a history import cannot reproduce, so the prompt cache
+  // is missed from that result on. The largest value it accepts is nine
+  // digits (checked in claude 2.1.332).
+  MAX_MCP_OUTPUT_TOKENS: MAX_MCP_OUTPUT_TOKENS,
   MCP_TOOL_TIMEOUT: mcpToolTimeoutMillis,
   // `undefined` removes the variable from the inherited environment.
   ...Object.fromEntries(SUBSCRIPTION_OVERRIDE_ENV_VARS.map((name) => [name, undefined])),

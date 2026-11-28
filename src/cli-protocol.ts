@@ -412,12 +412,13 @@ export type CliUserContentBlock =
   | {
       /**
        * The result of an earlier `tool_use`; only in a replayed history.
-       * Keys in the order, and `is_error` only when true, as the CLI writes
-       * the result of a held call, so a replay sends the same bytes.
+       * Content, key order, and `is_error` only when true, as the CLI
+       * writes the result of a held call, so a replay sends the same bytes
+       * (`cliToolResult` in `pi-context`).
        */
       readonly tool_use_id: string;
       readonly type: "tool_result";
-      readonly content: ReadonlyArray<CliTextOrImageBlock>;
+      readonly content: string | ReadonlyArray<CliTextOrImageBlock>;
       readonly is_error?: true;
     };
 
