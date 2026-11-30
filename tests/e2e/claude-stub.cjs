@@ -45,6 +45,12 @@
  *   CLAUDE_STUB_TOOLS_FILE  append the tool names the MCP server listed
  *   CLAUDE_STUB_PID_FILE    write this process's pid once a turn starts
  *   CLAUDE_STUB_MODELS      JSON for `models` in the `initialize` response
+ *   CLAUDE_STUB_MODELS_CACHE, CLAUDE_STUB_MODELS_FETCHED  like Claude Code's
+ *                           served model catalogue: `initialize` answers from
+ *                           the cache file when there is one, and the list
+ *                           "fetched" in the background (the second variable,
+ *                           JSON) is written to it only by a process that
+ *                           exits on its own, never by a killed one
  *   CLAUDE_STUB_FRAMES_FILE append each user and assistant message read from
  *                           stdin, with whether it was held
  *   Held user messages already queued when the stub gets to them share one
@@ -69,6 +75,18 @@ if (args[0] === "auth" && args[1] === "status") {
   console.log(JSON.stringify({ loggedIn: true, method: "stub" }));
   process.exit(0);
 }
+
+/** The stub's model catalogue cache; see CLAUDE_STUB_MODELS_CACHE. */
+const readModelsCache = () => {
+  const file = process.env.CLAUDE_STUB_MODELS_CACHE;
+  if (!file || !fs.existsSync(file)) return undefined;
+  return JSON.parse(fs.readFileSync(file, "utf8"));
+};
+const writeModelsCache = () => {
+  const file = process.env.CLAUDE_STUB_MODELS_CACHE;
+  const fetched = process.env.CLAUDE_STUB_MODELS_FETCHED;
+  if (file && fetched) fs.writeFileSync(file, fetched);
+};
 
 const emit = (obj) => process.stdout.write(JSON.stringify(obj) + "\n");
 
@@ -521,26 +539,29 @@ const handleLine = (line) => {
     }
     if (msg.request?.subtype === "initialize") {
       // The handshake: what the account offers, as Claude Code reports it.
+      const cached = readModelsCache();
       emit({
         type: "control_response",
         response: {
           subtype: "success",
           request_id: msg.request_id,
           response: {
-            models: process.env.CLAUDE_STUB_MODELS
-              ? JSON.parse(process.env.CLAUDE_STUB_MODELS)
-              : [
-                  {
-                    value: "default",
-                    resolvedModel: "claude-sonnet-5",
-                    displayName: "Default (recommended)",
-                  },
-                  {
-                    value: "haiku",
-                    resolvedModel: "claude-haiku-4-5-20251001",
-                    displayName: "Haiku",
-                  },
-                ],
+            models: cached
+              ? cached
+              : process.env.CLAUDE_STUB_MODELS
+                ? JSON.parse(process.env.CLAUDE_STUB_MODELS)
+                : [
+                    {
+                      value: "default",
+                      resolvedModel: "claude-sonnet-5",
+                      displayName: "Default (recommended)",
+                    },
+                    {
+                      value: "haiku",
+                      resolvedModel: "claude-haiku-4-5-20251001",
+                      displayName: "Haiku",
+                    },
+                  ],
           },
         },
       });
@@ -633,6 +654,10 @@ process.stdin.on("data", (chunk) => {
 // Like the real CLI, a closed stdin does not stop a turn in progress: the
 // process exits once it is idle.
 process.stdin.on("end", () => {
-  const exitWhenIdle = () => (turnActive ? setTimeout(exitWhenIdle, 50) : process.exit(0));
+  const exit = () => {
+    writeModelsCache();
+    process.exit(0);
+  };
+  const exitWhenIdle = () => (turnActive ? setTimeout(exitWhenIdle, 50) : exit());
   exitWhenIdle();
 });

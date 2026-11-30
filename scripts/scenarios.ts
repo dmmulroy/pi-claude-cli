@@ -638,16 +638,19 @@ const SCENARIOS: ReadonlyArray<Scenario> = [
   ),
   scenario(
     "model-probe",
-    "the account's models come from one initialize request to a short-lived CLI process",
+    "the account's models come from an initialize request to a short-lived CLI process that exits on its own",
     [
+      // The plain probe, and a first refresh's first answer.
       [
-        ...span("ModelProbe.requestAccountModels", "models=2"),
+        ...span("ModelProbe.requestAccountModels", "models=2", "ended=exited"),
         "--status",
         "ok",
-        ...count(1),
+        ...count(2),
         "--max-ms",
         "5000",
       ],
+      // The refresh's second answer, from what the first process fetched.
+      [...span("ModelProbe.requestAccountModels", "models=3", "ended=exited"), ...count(1)],
       [...span("ModelProbe.requestAccountModels", "models=0"), ...count(1)],
       // The probe never serves a model call.
       [...episode(), "--max-count", "0"],

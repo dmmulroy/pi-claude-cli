@@ -213,7 +213,9 @@ The CLI's silence limit is pi's own request timeout, `retry.provider.timeoutMs` 
 
 ## Models
 
-On pi 1.x the list is your account's, asked from a short-lived CLI process (no model call, no tokens) and joined with pi's Anthropic catalogue for limits, prices and thinking levels. pi refreshes it daily; the check at startup waits two seconds so it never slows pi's start. Models pi doesn't know yet get conservative limits. Before the first refresh, or when the CLI can't be asked, you get pi's whole catalogue.
+On pi 1.x the list is your account's, asked from a short-lived CLI process (no model call, no tokens) and joined with pi's Anthropic catalogue for limits, prices and thinking levels. pi refreshes it daily; the check at startup waits two seconds so it never slows pi's start. `/pi-claude-cli-models` asks again now. Models pi doesn't know yet get conservative limits. Before the first refresh, or when the CLI can't be asked, you get pi's whole catalogue.
+
+Claude Code sometimes reports a shorter list for a while, typically right after an update, before it has fetched your account's model catalogue. So a model it stops reporting stays listed for two hours, and leaves the list only if Claude Code still leaves it out after that. A new model is listed at once.
 
 ## What's on pi's message
 

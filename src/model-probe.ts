@@ -3,9 +3,10 @@
  *
  * A short-lived CLI process, separate from the ones that serve model calls,
  * is sent one `initialize` control request; its response lists the account's
- * models. Nothing is sent to a model, so the probe spends no tokens. It runs
- * at most once a day per machine (pi persists the result) and never on the
- * path of a model call.
+ * models; then its stdin is closed and it exits. Nothing is sent to a model,
+ * so the probe spends no tokens. A refresh runs it once or twice, normally
+ * once a day per machine (pi persists the result; `src/model-refresh.ts`
+ * decides when), and never on the path of a model call.
  *
  * Loaded on demand by `index.ts`, like the provider runtime: importing Effect
  * at pi start would cost every session.
@@ -25,6 +26,12 @@ import { tracingLayer } from "./tracing.ts";
 
 /** How long the CLI may take to start and answer. It answers in under a second. */
 const PROBE_TIMEOUT = Duration.seconds(10);
+
+/**
+ * How long the CLI may take to exit once its stdin is closed. Claude Code
+ * 2.1.332 exits about half a second after it.
+ */
+const PROBE_EXIT_GRACE = Duration.seconds(5);
 
 const INITIALIZE_REQUEST_ID = "pcc-models";
 
@@ -114,9 +121,17 @@ export const initializeRequestLine = (): string =>
 /**
  * Launch a CLI process, ask it for the account's models and end it.
  *
+ * Once the CLI has answered, its stdin is closed and it exits on its own,
+ * within {@link PROBE_EXIT_GRACE}; only a process still running then is
+ * killed. The CLI answers from its caches and refreshes them in the
+ * background, and a process killed as soon as it answered never wrote what
+ * it fetched, so the next probe answered from the same stale caches. The
+ * span's `ended` attribute says which way the process went.
+ *
  * @returns The models the CLI reported; empty when it did not answer in
  *   time, could not be started, or reported none. Never fails: the caller
- *   falls back to the list it already has.
+ *   falls back to the list it already has. The process has ended (or been
+ *   killed) when this returns.
  */
 export const requestAccountModels = Effect.fn("ModelProbe.requestAccountModels", { root: true })(
   function* () {
@@ -134,19 +149,28 @@ export const requestAccountModels = Effect.fn("ModelProbe.requestAccountModels",
         }),
       );
       yield* Queue.offer(outbound, initializeRequestLine());
-      return yield* handle.stdout.pipe(
+      const reported = yield* handle.stdout.pipe(
         Stream.decodeText(),
         Stream.splitLines,
         Stream.map(accountModelsFromLine),
         Stream.filter(Option.isSome),
         Stream.runHead,
         Effect.map(Option.flatten),
+        Effect.timeoutOption(PROBE_TIMEOUT),
+        Effect.map(Option.flatten),
       );
+      if (Option.isNone(reported)) return reported;
+      // End the session the way any client does, and let the CLI finish.
+      yield* Queue.end(outbound);
+      const exited = yield* handle.exitCode.pipe(
+        Effect.timeoutOption(PROBE_EXIT_GRACE),
+        Effect.orElseSucceed(() => Option.none()),
+      );
+      yield* Effect.annotateCurrentSpan({ ended: Option.isSome(exited) ? "exited" : "killed" });
+      return reported;
     });
     const models = yield* answer.pipe(
       Effect.scoped,
-      Effect.timeoutOption(PROBE_TIMEOUT),
-      Effect.map(Option.flatten),
       Effect.orElseSucceed(() => Option.none<ReadonlyArray<CliAccountModel>>()),
       Effect.map(Option.getOrElse((): ReadonlyArray<CliAccountModel> => [])),
     );

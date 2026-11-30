@@ -21,13 +21,7 @@ import {
 import { registerApiProvider } from "@earendil-works/pi-ai/compat";
 import { getBuiltinModels as getModels } from "@earendil-works/pi-ai/providers/all";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import {
-  builtinProviderModels,
-  createModelRefresh,
-  NETWORK_REFRESH_DELAY_MS,
-  type ProviderModel,
-  waitUnlessAborted,
-} from "./src/account-models.ts";
+import { builtinProviderModels, type ProviderModel } from "./src/account-models.ts";
 import {
   type CliAuthStatusCache,
   createCliAuthStatusCache,
@@ -48,6 +42,13 @@ import {
   runCliUpdate,
 } from "./src/cli-update.ts";
 import { createEventBridge } from "./src/event-bridge.ts";
+import {
+  createModelRefresh,
+  describeModelRefresh,
+  type ModelRefreshResult,
+  NETWORK_REFRESH_DELAY_MS,
+  waitUnlessAborted,
+} from "./src/model-refresh.ts";
 import { resolveProviderSettings } from "./src/provider-env.ts";
 import { rewriteOverflowMessage } from "./src/overflow.ts";
 import type { ProviderRuntime } from "./src/provider-runtime.ts";
@@ -125,6 +126,8 @@ export default function (pi: ExtensionAPI) {
       Date.now,
       (signal) => waitUnlessAborted(NETWORK_REFRESH_DELAY_MS, signal),
     );
+    /** The latest list a refresh published, for `/pi-claude-cli-models`. */
+    let lastRefresh: ModelRefreshResult | undefined;
     const authStatus = cliAuthStatus();
 
     // One runtime per extension instance: pi calls this factory once per
@@ -278,6 +281,21 @@ export default function (pi: ExtensionAPI) {
       },
     });
 
+    pi.registerCommand("pi-claude-cli-models", {
+      description: "Ask Claude Code again which models your account offers",
+      handler: async (_args, ctx) => {
+        lastRefresh = undefined;
+        const { errors } = await ctx.modelRegistry.refresh({
+          providers: [PROVIDER_ID],
+          force: true,
+          allowNetwork: true,
+        });
+        const error = errors.get(PROVIDER_ID);
+        const { level, message } = describeModelRefresh(lastRefresh, error);
+        ctx.ui.notify(message, level);
+      },
+    });
+
     const nativeProvider: Provider = {
       id: PROVIDER_ID,
       name: PROVIDER_ID,
@@ -319,11 +337,13 @@ export default function (pi: ExtensionAPI) {
       getModels: () => models,
       // pi 1.x refreshes dynamic lists.
       refreshModels: async (context) => {
-        const refreshed = (await refreshModels(context)).map(piModel);
+        const result = await refreshModels(context);
+        const refreshed = result.models.map(piModel);
         if (context.signal.aborted) return;
         await context.publish({
           update: () => {
             models = refreshed;
+            lastRefresh = result;
           },
         });
       },
