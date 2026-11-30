@@ -489,7 +489,7 @@ const SCENARIOS: ReadonlyArray<Scenario> = [
   ),
   scenario(
     "tool-unicode-escapes",
-    "CLI records with decoded Unicode and literal control escapes preserve streamed arguments and warm handoff",
+    "CLI records with decoded Unicode and literal control and lone surrogate escapes preserve streamed arguments and warm handoff",
     [
       [...episode("mode=spawn", "outcome=toolUse"), ...count(1)],
       [...episode("mode=handoff", "outcome=done"), ...count(1)],

@@ -173,18 +173,28 @@ export function mapStopReason(
 /**
  * JSON text with sorted keys. For comparison only, optionally reproduce
  * the CLI assistant record's decoding of literal Unicode escapes in string
- * values. Control escapes (C0 and C1, including DEL) and backslash pairs stay
- * literal; decoding runs once, not recursively.
+ * values. Control escapes (C0 and C1, including DEL), lone surrogate escapes,
+ * and backslash pairs stay literal; decoding runs once, not recursively.
  */
 function canonicalJson(value: unknown, decodeUnicodeEscapes = false): string {
   if (typeof value === "string" && decodeUnicodeEscapes)
     return JSON.stringify(
-      value.replace(/\\(?:\\|u([0-9a-fA-F]{4}))/g, (match, hex: string | undefined) => {
-        if (hex === undefined) return match;
-        const codeUnit = Number.parseInt(hex, 16);
-        if (codeUnit <= 0x1f || (codeUnit >= 0x7f && codeUnit <= 0x9f)) return match;
-        return String.fromCharCode(codeUnit);
-      }),
+      value.replace(
+        /\\(?:\\|u([dD][89aAbB][0-9a-fA-F]{2})\\u([dD][c-fC-F][0-9a-fA-F]{2})|u([0-9a-fA-F]{4}))/g,
+        (match, high: string | undefined, low: string, hex: string | undefined) => {
+          if (high !== undefined)
+            return String.fromCharCode(Number.parseInt(high, 16), Number.parseInt(low, 16));
+          if (hex === undefined) return match;
+          const codeUnit = Number.parseInt(hex, 16);
+          if (
+            codeUnit <= 0x1f ||
+            (codeUnit >= 0x7f && codeUnit <= 0x9f) ||
+            (codeUnit >= 0xd800 && codeUnit <= 0xdfff)
+          )
+            return match;
+          return String.fromCharCode(codeUnit);
+        },
+      ),
     );
   if (Array.isArray(value))
     return `[${value.map((child) => canonicalJson(child, decodeUnicodeEscapes)).join(",")}]`;

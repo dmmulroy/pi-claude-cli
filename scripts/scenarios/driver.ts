@@ -736,8 +736,9 @@ const scenarios: Record<
       yield* expectToolCalls(answer, ["read"]);
       const call = answer.content.find((block) => block.type === "toolCall");
       yield* expect(
-        call?.type === "toolCall" && call.arguments.path === String.raw`\u0041\u0000.txt`,
-        "expected pi to receive both literal Unicode escapes from the stream",
+        call?.type === "toolCall" &&
+          call.arguments.path === String.raw`\u0041\u0000\uD800\uD83D\uDE00.txt`,
+        "expected pi to receive all literal Unicode escapes from the stream",
       );
       yield* session.answerToolCalls("CONTENT");
       yield* expectDone(yield* session.call(), "TOOL-DONE CONTENT");

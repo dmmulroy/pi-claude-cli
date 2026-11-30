@@ -312,8 +312,12 @@ const endInterruptedTurn = () => {
 
 /** One assistant message asking for each named pi tool, then their calls. */
 const toolTurn = async (piToolNames) => {
-  const input = { path: turnFlags.unicodeEscapes ? String.raw`\u0041\u0000.txt` : "stub.txt" };
-  const recordedInput = turnFlags.unicodeEscapes ? { path: String.raw`A\u0000.txt` } : input;
+  const input = {
+    path: turnFlags.unicodeEscapes ? String.raw`\u0041\u0000\uD800\uD83D\uDE00.txt` : "stub.txt",
+  };
+  const recordedInput = turnFlags.unicodeEscapes
+    ? { path: String.raw`A\u0000\uD800😀.txt` }
+    : input;
   const uses = piToolNames.map((piToolName, index) => {
     const mcpName = listedToolFor(piToolName);
     return {
