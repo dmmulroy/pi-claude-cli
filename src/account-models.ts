@@ -232,6 +232,33 @@ export interface AccountModelsProbe {
 }
 
 /**
+ * How long an unforced network refresh waits before it probes the CLI.
+ *
+ * pi starts that refresh without awaiting it, right as it starts (RPC) or has
+ * drawn its UI (interactive). The probe's first step loads Effect through
+ * pi's TypeScript loader, which blocks pi's event loop for ~120ms, so probing
+ * at once delayed pi's first RPC reply and its first keystrokes. Waiting keeps
+ * the refresh pending, so its `publish` stays valid: pi aborts a refresh's
+ * signal once the refresh settles, and drops a later publish. pi's 15s refresh
+ * timeout leaves room for the wait and the probe.
+ */
+export const NETWORK_REFRESH_DELAY_MS = 2_000;
+
+/** Resolves after `ms`, or as soon as `signal` aborts. Never rejects. */
+export function waitUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
+
+/**
  * What the stored list records about the CLI that produced it, in the store's
  * `etag` field. The CLI's list depends on its version (Haiku 5.5 is listed
  * from Claude Code 2.1.293 on), so a different version means a stale list.
@@ -252,11 +279,17 @@ export function createModelRefresh(
   catalogue: ReadonlyArray<CatalogueModel>,
   probe: AccountModelsProbe,
   now: () => number = Date.now,
+  delay: (signal: AbortSignal) => Promise<void> = async () => {},
 ): (context: ModelRefreshContext) => Promise<ProviderModel[]> {
   return async (context) => {
     const stored = providerModelsFromStore(catalogue, context.stored);
     const fallback = stored ?? builtinProviderModels(catalogue);
     if (!context.allowNetwork) return fallback;
+    // Only pi's own refreshes wait; one the user asked for probes at once.
+    if (context.force !== true) {
+      await delay(context.signal);
+      if (context.signal.aborted) return fallback;
+    }
     try {
       const version = await probe.version(context.signal);
       // No CLI to ask; a call would report the missing CLI itself.

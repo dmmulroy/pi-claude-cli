@@ -24,7 +24,9 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import {
   builtinProviderModels,
   createModelRefresh,
+  NETWORK_REFRESH_DELAY_MS,
   type ProviderModel,
+  waitUnlessAborted,
 } from "./src/account-models.ts";
 import {
   type CliAuthStatusCache,
@@ -112,10 +114,17 @@ export default function (pi: ExtensionAPI) {
     let models = builtinProviderModels(catalogue).map(piModel);
     // The probe is loaded on demand: it brings Effect with it.
     const probe = () => import("./src/model-probe.ts");
-    const refreshModels = createModelRefresh(catalogue, {
-      version: async (signal) => (await probe()).probeCliVersion(signal),
-      models: async (signal) => (await probe()).probeAccountModels(signal),
-    });
+    // pi's own network refresh waits before probing, so loading the probe
+    // (and Effect) stays off pi's startup; see NETWORK_REFRESH_DELAY_MS.
+    const refreshModels = createModelRefresh(
+      catalogue,
+      {
+        version: async (signal) => (await probe()).probeCliVersion(signal),
+        models: async (signal) => (await probe()).probeAccountModels(signal),
+      },
+      Date.now,
+      (signal) => waitUnlessAborted(NETWORK_REFRESH_DELAY_MS, signal),
+    );
     const authStatus = cliAuthStatus();
 
     // One runtime per extension instance: pi calls this factory once per

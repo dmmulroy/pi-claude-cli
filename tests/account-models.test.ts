@@ -14,6 +14,7 @@ import {
   type ModelRefreshContext,
   providerModelsForAccount,
   providerModelsFromStore,
+  waitUnlessAborted,
 } from "../src/account-models";
 import { accountModelsFromLine, initializeRequestLine, probeEnvironment } from "../src/model-probe";
 
@@ -463,5 +464,105 @@ describe("the model probe's protocol", () => {
       expect(env[name]).toBeUndefined();
     }
     expect("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" in env).toBe(false);
+  });
+});
+
+describe("createModelRefresh's wait before an unforced network refresh", () => {
+  const probeOf = () => ({
+    version: vi.fn(async () => "2.1.299"),
+    models: vi.fn(async (): Promise<ReadonlyArray<CliAccountModel>> => account),
+  });
+  const contextOf = (overrides: Partial<ModelRefreshContext> = {}): ModelRefreshContext => ({
+    allowNetwork: true,
+    signal: new AbortController().signal,
+    publish: async () => true,
+    ...overrides,
+  });
+  /** A delay that resolves only when the test says so. */
+  const gate = () => {
+    let open: () => void = () => {};
+    const delay = vi.fn(
+      (_signal: AbortSignal) =>
+        new Promise<void>((resolve) => {
+          open = resolve;
+        }),
+    );
+    return { delay, open: () => open() };
+  };
+
+  it("probes only after the delay, which gets the refresh's signal", async () => {
+    const probe = probeOf();
+    const { delay, open } = gate();
+    const ctx = contextOf();
+    const refreshing = createModelRefresh(catalogue, probe, () => 0, delay)(ctx);
+
+    await Promise.resolve();
+    expect(delay).toHaveBeenCalledWith(ctx.signal);
+    expect(probe.version).not.toHaveBeenCalled();
+
+    open();
+    expect(ids(await refreshing)).toEqual(ids(providerModelsForAccount(catalogue, account)));
+    expect(probe.version).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not wait for a forced refresh or an offline one", async () => {
+    const probe = probeOf();
+    const { delay } = gate();
+    const refresh = createModelRefresh(catalogue, probe, () => 0, delay);
+
+    await refresh(contextOf({ force: true }));
+    await refresh(contextOf({ allowNetwork: false }));
+
+    expect(delay).not.toHaveBeenCalled();
+    expect(probe.version).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns the fallback without probing when the refresh aborts during the delay", async () => {
+    const probe = probeOf();
+    const controller = new AbortController();
+    const refresh = createModelRefresh(
+      catalogue,
+      probe,
+      () => 0,
+      async () => controller.abort(),
+    );
+
+    const models = await refresh(contextOf({ signal: controller.signal }));
+
+    expect(ids(models)).toEqual(ids(builtinProviderModels(catalogue)));
+    expect(probe.version).not.toHaveBeenCalled();
+  });
+});
+
+describe("waitUnlessAborted", () => {
+  it("resolves after the delay", async () => {
+    vi.useFakeTimers();
+    try {
+      let resolved = false;
+      const waiting = waitUnlessAborted(2_000, new AbortController().signal).then(() => {
+        resolved = true;
+      });
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(resolved).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await waiting;
+      expect(resolved).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resolves as soon as the signal aborts, and at once when it already has", async () => {
+    vi.useFakeTimers();
+    try {
+      const controller = new AbortController();
+      const waiting = waitUnlessAborted(60_000, controller.signal);
+      controller.abort();
+      await waiting;
+      expect(vi.getTimerCount()).toBe(0);
+      await waitUnlessAborted(60_000, controller.signal);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
