@@ -142,6 +142,8 @@ flowchart LR
 | `shadow`  | records every request: status, timings, usage, and one hash per message and system block                                                                   |
 | `rewrite` | the default: records, and also moves Claude Code's session context back to message 0, and keeps pi's later system messages where they occurred (see below) |
 
+If the relay cannot reach Anthropic, it returns a retryable 502 with the connection error codes. The same codes are in the `TurnRelay.request` span's `failure` field. Responses from Anthropic are forwarded unchanged.
+
 **Why `rewrite`.** Claude Code attaches two reminders, your session context and today's date, to the first message it sends the model. On a first turn that is message 0. In a process that imported a history it is the _last_ message, so every fresh process diverges from the previous request and misses the prompt cache. `rewrite` puts them back where a first turn has them, byte for byte, and sends anything it doesn't recognise as it came.
 
 It knows both layouts 2.1.299 uses:

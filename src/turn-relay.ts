@@ -20,7 +20,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import * as http from "node:http";
 import * as https from "node:https";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, TcpNetConnectOpts } from "node:net";
 import { join } from "node:path";
 import { Effect, Queue, Schema, type Scope } from "effect";
 import {
@@ -35,6 +35,8 @@ const UPSTREAM = new URL("https://api.anthropic.com");
 
 /** Largest request body the relay accepts from the CLI. */
 const MAX_REQUEST_BYTES = 64 * 1024 * 1024;
+/** Give a slow address longer than Node's 250 ms before trying the next one. */
+const UPSTREAM_ADDRESS_ATTEMPT_TIMEOUT_MS = 1_000;
 /** Longest wait for upstream response headers. */
 const UPSTREAM_HEADERS_TIMEOUT_MS = 10 * 60 * 1000;
 /** Longest upstream silence once a response is streaming. */
@@ -281,6 +283,24 @@ const sseCapture = () => {
 
 // ---- the server --------------------------------------------------------------
 
+/** Relay-owned errors have static, content-free messages. */
+class TurnRelayError extends Error {}
+
+const relayFailureCode = (error: unknown): string => {
+  if (error instanceof TurnRelayError) return error.message;
+  if (error instanceof Error && "code" in error && typeof error.code === "string") {
+    if (/^[A-Z][A-Z0-9_]{0,63}$/.test(error.code)) return error.code;
+  }
+  return "UnknownError";
+};
+
+/** Node's address selection groups per-address errors; retain codes, never raw messages. */
+const relayFailureSummary = (error: unknown): string => {
+  if (!(error instanceof AggregateError)) return relayFailureCode(error);
+  const attempts: ReadonlyArray<unknown> = error.errors;
+  return [...new Set(attempts.map(relayFailureCode))].join(", ") || "AggregateError";
+};
+
 /** Where this relay dumps request bodies, under the dump root if one is set. */
 const dumpDirectory = (root: string | undefined, label: string): string | undefined => {
   if (root === undefined) return undefined;
@@ -296,7 +316,7 @@ const readBody = (request: http.IncomingMessage): Promise<Buffer> =>
     request.on("data", (chunk: Buffer) => {
       size += chunk.length;
       if (size > MAX_REQUEST_BYTES) {
-        reject(new Error("RequestTooLarge"));
+        reject(new TurnRelayError("RequestTooLarge"));
         request.destroy();
         return;
       }
@@ -386,17 +406,20 @@ export const startTurnRelay = ({
         headers["accept-encoding"] = "identity";
         headers["content-length"] = body.length;
 
-        const outgoing = https.request({
+        const upstreamOptions = {
           protocol: UPSTREAM.protocol,
           hostname: UPSTREAM.hostname,
           method: request.method,
           path: `${path}${url.search}`,
           headers,
-        });
+          autoSelectFamilyAttemptTimeout: UPSTREAM_ADDRESS_ATTEMPT_TIMEOUT_MS,
+        } satisfies https.RequestOptions &
+          Pick<TcpNetConnectOpts, "autoSelectFamilyAttemptTimeout">;
+        const outgoing = https.request(upstreamOptions);
         upstream = outgoing;
         sockets.add(outgoing);
         const headersTimer = setTimeout(
-          () => outgoing.destroy(new Error("UpstreamHeadersTimeout")),
+          () => outgoing.destroy(new TurnRelayError("UpstreamHeadersTimeout")),
           UPSTREAM_HEADERS_TIMEOUT_MS,
         );
         const upstreamResponse = await new Promise<http.IncomingMessage>((resolve, reject) => {
@@ -407,7 +430,7 @@ export const startTurnRelay = ({
         sockets.add(upstreamResponse);
         ttfbMs = Date.now() - startedAt;
         outgoing.setTimeout(UPSTREAM_IDLE_TIMEOUT_MS, () =>
-          outgoing.destroy(new Error("UpstreamIdleTimeout")),
+          outgoing.destroy(new TurnRelayError("UpstreamIdleTimeout")),
         );
 
         const status = upstreamResponse.statusCode ?? 502;
@@ -427,7 +450,7 @@ export const startTurnRelay = ({
           if (!response.write(chunk))
             await new Promise<void>((resolve, reject) => {
               response.once("drain", resolve);
-              response.once("close", () => reject(new Error("DownstreamClosed")));
+              response.once("close", () => reject(new TurnRelayError("DownstreamClosed")));
             });
         }
         response.end();
@@ -447,9 +470,16 @@ export const startTurnRelay = ({
           ...captured,
         });
       } catch (error) {
-        const failure = error instanceof Error ? error.message || error.name : "UnknownError";
-        if (!response.headersSent) response.writeHead(502).end();
-        else response.destroy();
+        const failure = relayFailureSummary(error);
+        if (!response.headersSent) {
+          const message =
+            upstream !== undefined
+              ? `The pi-claude-cli relay could not reach api.anthropic.com (${failure}). Check your network connection and retry.`
+              : `The pi-claude-cli relay could not forward the request (${failure}).`;
+          const body = JSON.stringify({ type: "error", error: { type: "api_error", message } });
+          responseBytes = Buffer.byteLength(body);
+          response.writeHead(502, { "content-type": "application/json" }).end(body);
+        } else response.destroy();
         Queue.offerUnsafe(records, {
           ...base,
           status: 502,

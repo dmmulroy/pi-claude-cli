@@ -112,6 +112,12 @@ const SCENARIOS: ReadonlyArray<Scenario> = [
     ],
     { command: { _tag: "Script", path: "scripts/scenarios/trace-sample.ts" } },
   ),
+  scenario(
+    "turn-relay-connection",
+    "the relay allows slow connects and reports upstream connection errors without leaking details",
+    [],
+    { command: { _tag: "Script", path: "scripts/scenarios/turn-relay-connection.ts" } },
+  ),
   scenario("fresh-spawn", "a first call launches a process, streams, and parks it", [
     [...episode("mode=spawn", "outcome=done", "spawnReason=noParked"), ...count(1)],
     [...span("ClaudeCli.spawn"), "--under", "episode", ...count(1)],
